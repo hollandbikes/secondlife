@@ -1900,6 +1900,8 @@ const INSPECTION_POINTS = [
 const SCORE_EXCLUDED_POINTS = ['p49'];
 // Points dont le NON ne compte pas comme PAS OK (compté comme NA, comme dans le Summary)
 const NEUTRAL_NON_POINTS = ['p25', 'p49', 'p51'];
+// Points jamais bloquants : PAS OK / NON comptent comme NA (p19 : pédales — étape retirée le 01/12/2026)
+const NON_BLOCKING_POINTS = ['p19'];
 
 // Statut choisi dans la fiche (v12) : anciens codes ramenés à « Vélo à reconditionner ».
 // « Prêt pour mise en ligne » et « En ligne » sont calculés par le script, jamais choisis.
@@ -1918,6 +1920,7 @@ function selectDefaultStatut() {
 function scoreCategory(id, statut) {
   if (statut === 'OK' || statut === 'OUI') return 'ok';
   if (statut === 'NON' && NEUTRAL_NON_POINTS.includes(id)) return 'na';
+  if ((statut === 'PAS OK' || statut === 'NON') && NON_BLOCKING_POINTS.includes(id)) return 'na';
   if (statut === 'PAS OK' || statut === 'NON') return 'pasok';
   if (statut === 'NA') return 'na';
   return '';

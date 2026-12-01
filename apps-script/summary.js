@@ -82,6 +82,9 @@ const BATTERY_PDF_MAX_MB = 20;
 //   p49 « Un autre marquage antivol est présent » → 94
 //   p51 « Certificat de conformité et notice fournis » → 96
 const NEUTRAL_NON_ROWS = [70, 94, 96];
+// Points jamais bloquants : PAS OK / NON comptent comme NA
+//   p19 « Les pédales sont bien fixées » (ancienne étape « pédales au guidon », retirée le 01/12/2026) → 64
+const NON_BLOCKING_ROWS = [64];
 
 // ── SUIVI TURNOVER (v9) — fichier alimenté par le script qui lit le site Holland Bikes
 const TURNOVER_SPREADSHEET_ID = '1ykdUuUYWrnNGML7PVZSKEnv1PshUDY6zB6jU7AFMO-k';
@@ -224,7 +227,7 @@ function doGet(e) {
     const fresh  = params.fresh === '1' || params.fresh === 'true';
 
     if (action === 'ping') {
-      return jsonResponse({ status: 'ok', version: 15 });
+      return jsonResponse({ status: 'ok', version: 16 });
     }
 
     if (action === 'get') {
@@ -491,6 +494,7 @@ function fillSheet(sheet, data) {
 function inspCategory(row, statut) {
   var st = String(statut || '').trim().toUpperCase();
   if (st === 'OK' || st === 'OUI') return 'ok';
+  if ((st === 'PAS OK' || st === 'NON') && NON_BLOCKING_ROWS.indexOf(row) >= 0) return 'na';
   if (st === 'PAS OK' || st === 'NON') return NEUTRAL_NON_ROWS.indexOf(row) >= 0 && st === 'NON' ? 'na' : 'pasok';
   if (st === 'NA') return 'na';
   return '';
