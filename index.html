@@ -222,6 +222,10 @@ body {
 }
 
 /* ── STEPPER ─────────────────────────────────────────────── */
+.fiche-bandeau { background: var(--white); border-bottom: 1px solid var(--border); padding: 12px 24px; }
+.fiche-bandeau:empty, .fiche-bandeau.vide { display: none; }
+.fiche-bandeau-inner { max-width: 840px; margin: 0 auto; font-size: 20px; font-weight: 700; color: var(--ink); line-height: 1.3; }
+
 .stepper {
   background: var(--white);
   border-bottom: 1px solid var(--border);
@@ -801,6 +805,7 @@ textarea { resize: vertical; min-height: 80px; }
 body.parcours-mode #parcours-view { display: block; }
 body.parcours-mode .step-section,
 body.parcours-mode #stepper,
+body.parcours-mode #fiche-bandeau,
 body.parcours-mode .progress-bar-wrap { display: none !important; }
 
 .pc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
@@ -913,6 +918,7 @@ button.pc-check { cursor: pointer; }
 body.bikes-mode #bikes-view { display: block; }
 body.bikes-mode .step-section,
 body.bikes-mode #stepper,
+body.bikes-mode #fiche-bandeau,
 body.bikes-mode .progress-bar-wrap,
 body.bikes-mode #parcours-view { display: none !important; }
 
@@ -973,6 +979,7 @@ body.bikes-mode #parcours-view { display: none !important; }
 body.online-mode #online-view { display: block; }
 body.online-mode .step-section,
 body.online-mode #stepper,
+body.online-mode #fiche-bandeau,
 body.online-mode .progress-bar-wrap,
 body.online-mode #parcours-view,
 body.online-mode #bikes-view { display: none !important; }
@@ -1318,6 +1325,9 @@ select.adm-occ-ko { background: #ffebee !important; border-color: #ef5350 !impor
  </div>
 </nav>
 
+<!-- Bandeau du vélo (v18) : « CS 73386 · Marque Modèle » sur toutes les étapes de la fiche -->
+<div class="fiche-bandeau vide" id="fiche-bandeau"><div class="fiche-bandeau-inner" id="fiche-bandeau-txt"></div></div>
+
 <!-- ── MAIN ───────────────────────────────────────────── -->
 <main class="main">
 
@@ -1393,8 +1403,12 @@ select.adm-occ-ko { background: #ffebee !important; border-color: #ef5350 !impor
           <div class="field" id="adm-field-factureOrigine"><label for="adm_factureOrigine">Facture d'origine (TVA marge)</label>
             <select id="adm_factureOrigine" data-adm="factureOrigine"><option value=""></option>
               <option value="Disponible en PJ">Disponible en PJ de la facture de reprise</option>
+              <option value="Facture d'origine HB">Facture d'origine HB (acheté chez HB)</option>
               <option value="Non disponible">Non disponible</option><option value="Non concerné">Non concerné (TVA 20%)</option></select>
-            <div class="adm-help">À vérifier dans CS : l'API ne donne pas accès aux pièces jointes.</div></div>
+            <div class="adm-help">À vérifier dans CS : l'API ne donne pas accès aux pièces jointes.</div>
+            <div id="adm-field-factureOrigineNum" style="display:none;margin-top:10px;">
+              <label for="adm_factureOrigineNum">N° de la facture CS d'origine</label>
+              <input type="text" id="adm_factureOrigineNum" data-adm="factureOrigineNum" placeholder="ex. 20005123"></div></div>
           <div class="field"><label for="adm_prixReprise">Prix de reprise € HT</label>
             <input type="text" id="adm_prixReprise" readonly tabindex="-1" style="background:#f1f5f9;">
             <div class="adm-help">Prix d'achat du vélo dans CS, lu automatiquement. À corriger dans CS si besoin.</div></div>
@@ -2322,6 +2336,7 @@ function goToStep(n, skipValidation) {
   if (n === 6) buildReview();
   if (n === 1) maybePrefillFromCS();
   if (n === 0) { maybeLoadAdmin(); maybeLoadStatutAuto(); }
+  updateFicheBandeau();
   if (n === 2) refreshBatteryPdfCard();
   if (n === 5) renderCsReminder();
   
@@ -4077,6 +4092,7 @@ async function prefillFromCS(cs, fresh) {
       if (!isEmptyField(el)) { markFromCS(el); n++; }
     });
     csExtras = r.extras || null;
+    updateFicheBandeau();
     const nom = (csExtras && csExtras.nomCS ? ` · nom dans CS : <strong>${esc(csExtras.nomCS)}</strong>` : '')
               + (csExtras && csExtras.etatCS ? ` · état dans CS : <strong>${esc(csExtras.etatCS)}</strong>` : '');
     setPrefillBox(n
@@ -4097,7 +4113,7 @@ async function prefillFromCS(cs, fresh) {
 //  seulement) depuis le Sheets navette et CycleSoftware (?action=admin).
 //  Tout reste modifiable. Le prix de reprise n'est jamais envoyé ici.
 const ADM_KEYS = ['origine', 'dateTransport', 'destination', 'lienNavette', 'statutCS', 'garantie', 'codeBarre',
-                  'tva', 'factureOrigine', 'bli', 'filiale', 'emplacement', 'factureBli'];
+                  'tva', 'factureOrigine', 'factureOrigineNum', 'bli', 'filiale', 'emplacement', 'factureBli'];
 let admSources = {};
 let admLoadedCs = '';
 let admBusy = false;
@@ -4233,9 +4249,12 @@ function admRefresh() {
     ? 'L\'API CS ne renvoie pas la TVA du vélo : occasion → TVA MARGE par défaut. À vérifier dans CS.' : '';
   const fo = document.getElementById('adm-field-factureOrigine');
   if (fo) fo.style.opacity = admEl('tva').value === 'TVA 20%' ? '.55' : '1';
-  const n = ADM_KEYS.filter(k => k !== 'lienNavette' && admEl(k) && admEl(k).value.trim()).length;
+  const foNum = document.getElementById('adm-field-factureOrigineNum');
+  if (foNum) foNum.style.display = admEl('factureOrigine').value === "Facture d'origine HB" ? 'block' : 'none';
+  const cles = ADM_KEYS.filter(k => k !== 'lienNavette' && k !== 'factureOrigineNum');
+  const n = cles.filter(k => admEl(k) && admEl(k).value.trim()).length;
   const cnt = document.getElementById('adm-count');
-  if (cnt) cnt.textContent = `${n} / ${ADM_KEYS.length - 1} renseignés`;
+  if (cnt) cnt.textContent = `${n} / ${cles.length} renseignés`;
 }
 
 function maybeLoadAdmin() {
@@ -4358,6 +4377,23 @@ async function maybeLoadStatutAuto(force) {
   try { renderStatutAuto(await fetchStatus(cs)); }
   catch (_) { renderStatutAuto(null); }
 }
+
+// ── Bandeau du vélo (v18) — demandé par Geoffroy ──────────
+function updateFicheBandeau() {
+  const box = document.getElementById('fiche-bandeau');
+  if (!box) return;
+  const cs = (document.getElementById('objetCS').value || '').trim();
+  const nom = ['marque', 'modele'].map(id => (document.getElementById(id) || {}).value || '').map(v => v.trim()).filter(Boolean).join(' ')
+           || (csExtras && csExtras.nomCS) || '';
+  document.getElementById('fiche-bandeau-txt').textContent = cs ? `CS ${cs}${nom ? ' · ' + nom : ''}` : '';
+  box.classList.toggle('vide', !cs);
+}
+document.addEventListener('DOMContentLoaded', () => {
+  ['marque', 'modele', 'objetCS'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.addEventListener('input', updateFicheBandeau); el.addEventListener('change', updateFicheBandeau); }
+  });
+});
 
 // ── Rapport batterie PDF ─────────────────────────────────────
 //  Envoyé à Apps Script (POST action=uploadPdf), rangé dans le dossier

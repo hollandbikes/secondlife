@@ -57,6 +57,8 @@
 //   • Statut affiché = statut calculé ; la fiche garde le statut choisi (B101)
 //   • Points 49 et 51 : NON ne compte plus comme PAS OK (comme le point 25)
 //  v13 (25/11/2026) : status renvoie recoTerminee (étape « Reconditionnement » du parcours)
+//  v18 (01/12/2026) : « Facture d'origine HB » + n° de facture (ligne 126,
+//     colonne 38 du Summary) ; bandeau du vélo sur toutes les étapes (webapp)
 //  v15 (27/11/2026) : bloc « Administration Reco » (admin.js) en A111:C125
 //     de chaque fiche, action=admin (Sheets navette + CycleSoftware)
 //  v14 (25/11/2026) : fiches de l'ancien Sheets lues en lecture seule (ancien.gs) :
@@ -243,7 +245,7 @@ function doGet(e) {
     const fresh  = params.fresh === '1' || params.fresh === 'true';
 
     if (action === 'ping') {
-      return jsonResponse({ status: 'ok', version: 17 });
+      return jsonResponse({ status: 'ok', version: 18 });
     }
 
     if (action === 'get') {
@@ -398,10 +400,7 @@ function createInspectionSheet(data) {
   let parcoursSaved = null, adminSaved = null;
   if (existing) {
     parcoursSaved = existing.getRange(PARCOURS_ROW_TITLE, 1, PARCOURS_STEPS.length + 1, 3).getValues();
-    if (existing.getMaxRows() >= ADMIN_ROW_TITLE + ADMIN_ROWS - 1) {
-      adminSaved = existing.getRange(ADMIN_ROW_TITLE, 1, ADMIN_ROWS, 3).getValues();
-      if (String(adminSaved[0][0]).indexOf('ADMINISTRATION') !== 0) adminSaved = null;
-    }
+    adminSaved = adminValues_(existing);
     ss.deleteSheet(existing);
   }
 
@@ -1037,10 +1036,11 @@ var SUMMARY_HEADERS = [
   'Dernière modif.', 'Notes',
   // Administration Reco (v17) — colonnes 26 à 37
   "Site d'origine", 'Date transport', 'Statut CS', 'Garantie', 'Code-barres CS', 'TVA',
-  "Facture d'origine", 'Prix de reprise HT', 'BLI transfert EBSC', 'Filiale CS', 'Emplacement CS', 'Facturation BLI'
+  "Facture d'origine", 'Prix de reprise HT', 'BLI transfert EBSC', 'Filiale CS', 'Emplacement CS', 'Facturation BLI',
+  "N° facture CS d'origine"   // v18
 ];
 var SUMMARY_WIDTHS = [80, 95, 85, 105, 125, 140, 90, 100, 100, 110, 160, 95, 150, 60, 65, 170, 90, 90, 65, 50, 70, 50, 95, 125, 260,
-                      120, 95, 90, 100, 95, 90, 120, 100, 110, 150, 120, 110];
+                      120, 95, 90, 100, 95, 90, 120, 100, 110, 150, 120, 110, 130];
 var SUMMARY_COL_ADMIN = 26;
 var SUMMARY_COL_ETAPE = 6;
 

@@ -22,7 +22,7 @@ const NAVETTE_SPREADSHEET_ID = '1-wc-Qgo1qpEBNOHrTobVFz84zZpjQMGQFeqDWW2UuWI';
 const NAVETTE_TABS = ['NAVETTE HBLOG IDF', 'ARCHIVE Navette'];  // en-têtes sur 2 lignes
 const CACHE_TTL_NAVETTE = 600;
 
-// Bloc dans chaque fiche : A111:C125 (A = libellé, B = valeur, C = source)
+// Bloc dans chaque fiche : A111:C126 (A = libellé, B = valeur, C = source) — ligne 126 depuis v18
 const ADMIN_ROW_TITLE = 111;
 const ADMIN_FIELDS = [
   { key: 'origine',        row: 112, label: "Site d'origine" },
@@ -38,7 +38,8 @@ const ADMIN_FIELDS = [
   { key: 'bli',            row: 122, label: 'BLI transfert EBSC' },
   { key: 'filiale',        row: 123, label: 'Filiale CS' },
   { key: 'emplacement',    row: 124, label: 'Emplacement CS' },
-  { key: 'factureBli',     row: 125, label: 'Facturation BLI (n° facture)' }
+  { key: 'factureBli',     row: 125, label: 'Facturation BLI (n° facture)' },
+  { key: 'factureOrigineNum', row: 126, label: "N° facture CS d'origine (vélo acheté chez HB)" }   // v18
 ];
 const ADMIN_ROWS = ADMIN_FIELDS.length + 1;   // titre + champs
 
@@ -243,6 +244,19 @@ function csPrixReprise_(cs) {
   }
 }
 
+// Lit le bloc (A:C) même si la fiche a moins de lignes que le bloc actuel
+// (fiches v15–v17 : bloc jusqu'à la ligne 125). Lignes manquantes = vides.
+// Renvoie null si le bloc n'existe pas.
+function adminValues_(sheet) {
+  var avail = sheet.getMaxRows() - ADMIN_ROW_TITLE + 1;
+  if (avail < 1) return null;
+  var n = Math.min(ADMIN_ROWS, avail);
+  var vals = sheet.getRange(ADMIN_ROW_TITLE, 1, n, 3).getValues();
+  if (String(vals[0][0]).indexOf('ADMINISTRATION') !== 0) return null;
+  while (vals.length < ADMIN_ROWS) vals.push(['', '', '']);
+  return vals;
+}
+
 // ============================================================
 //  FICHE — écriture / lecture du bloc A111:C125
 // ============================================================
@@ -272,9 +286,8 @@ function writeAdminBlock(sheet, admin, saved, cs) {
 }
 
 function readAdminBlock_(sheet) {
-  if (sheet.getMaxRows() < ADMIN_ROW_TITLE + ADMIN_ROWS - 1) return null;
-  var vals = sheet.getRange(ADMIN_ROW_TITLE, 1, ADMIN_ROWS, 3).getValues();
-  if (String(vals[0][0]).indexOf('ADMINISTRATION') !== 0) return null;
+  var vals = adminValues_(sheet);
+  if (!vals) return null;
   var tz = Session.getScriptTimeZone();
   var out = { sources: {} };
   ADMIN_FIELDS.forEach(function(f, i) {
@@ -335,7 +348,8 @@ function testEmplacementCS() {
 // ============================================================
 // Ordre des colonnes Administration Reco du Summary (sans le lien navette)
 var SUMMARY_ADMIN_KEYS = ['origine', 'dateTransport', 'statutCS', 'garantie', 'codeBarre', 'tva',
-                          'factureOrigine', 'prixReprise', 'bli', 'filiale', 'emplacement', 'factureBli'];
+                          'factureOrigine', 'prixReprise', 'bli', 'filiale', 'emplacement', 'factureBli',
+                          'factureOrigineNum'];   // v18 : colonne 38
 
 // POST action=saveAdmin : écrit le bloc dans une fiche qui existe déjà.
 // Si la fiche n'existe pas encore, rien n'est écrit (le bloc partira avec
@@ -344,11 +358,7 @@ function saveAdminOnly(cs, admin) {
   cs = cleanCs(cs);
   var sheet = cs ? getSS().getSheetByName(cs) : null;
   if (!sheet || !isFicheName(cs)) return { saved: false, reason: 'fiche pas encore créée' };
-  var saved = null;
-  if (sheet.getMaxRows() >= ADMIN_ROW_TITLE + ADMIN_ROWS - 1) {
-    saved = sheet.getRange(ADMIN_ROW_TITLE, 1, ADMIN_ROWS, 3).getValues();
-    if (String(saved[0][0]).indexOf('ADMINISTRATION') !== 0) saved = null;
-  }
+  var saved = adminValues_(sheet);
   writeAdminBlock(sheet, admin || {}, saved, cs);
   sheet.getRange('B102').setValue(new Date());   // dernière modification
   return { saved: true };
@@ -357,9 +367,8 @@ function saveAdminOnly(cs, admin) {
 // Valeurs du bloc pour une ligne du Summary (dates en Date, prix en nombre)
 function readAdminForSummary_(sheet) {
   var out = {};
-  if (sheet.getMaxRows() < ADMIN_ROW_TITLE + ADMIN_ROWS - 1) return out;
-  var vals = sheet.getRange(ADMIN_ROW_TITLE, 1, ADMIN_ROWS, 2).getValues();
-  if (String(vals[0][0]).indexOf('ADMINISTRATION') !== 0) return out;
+  var vals = adminValues_(sheet);
+  if (!vals) return out;
   ADMIN_FIELDS.forEach(function(f, i) {
     var v = vals[i + 1][1];
     if (f.key === 'dateTransport') v = toDate(v) || v;
