@@ -328,3 +328,42 @@ function testEmplacementCS() {
     } catch (e) { Logger.log('custom_property → ERREUR ' + e.message); }
   });
 }
+
+
+// ============================================================
+//  v17 — enregistrement du bloc seul + colonnes du Summary
+// ============================================================
+// Ordre des colonnes Administration Reco du Summary (sans le lien navette)
+var SUMMARY_ADMIN_KEYS = ['origine', 'dateTransport', 'statutCS', 'garantie', 'codeBarre', 'tva',
+                          'factureOrigine', 'prixReprise', 'bli', 'filiale', 'emplacement', 'factureBli'];
+
+// POST action=saveAdmin : écrit le bloc dans une fiche qui existe déjà.
+// Si la fiche n'existe pas encore, rien n'est écrit (le bloc partira avec
+// le premier « Enregistrer et continuer », qui crée la fiche).
+function saveAdminOnly(cs, admin) {
+  cs = cleanCs(cs);
+  var sheet = cs ? getSS().getSheetByName(cs) : null;
+  if (!sheet || !isFicheName(cs)) return { saved: false, reason: 'fiche pas encore créée' };
+  var saved = null;
+  if (sheet.getMaxRows() >= ADMIN_ROW_TITLE + ADMIN_ROWS - 1) {
+    saved = sheet.getRange(ADMIN_ROW_TITLE, 1, ADMIN_ROWS, 3).getValues();
+    if (String(saved[0][0]).indexOf('ADMINISTRATION') !== 0) saved = null;
+  }
+  writeAdminBlock(sheet, admin || {}, saved, cs);
+  sheet.getRange('B102').setValue(new Date());   // dernière modification
+  return { saved: true };
+}
+
+// Valeurs du bloc pour une ligne du Summary (dates en Date, prix en nombre)
+function readAdminForSummary_(sheet) {
+  var out = {};
+  if (sheet.getMaxRows() < ADMIN_ROW_TITLE + ADMIN_ROWS - 1) return out;
+  var vals = sheet.getRange(ADMIN_ROW_TITLE, 1, ADMIN_ROWS, 2).getValues();
+  if (String(vals[0][0]).indexOf('ADMINISTRATION') !== 0) return out;
+  ADMIN_FIELDS.forEach(function(f, i) {
+    var v = vals[i + 1][1];
+    if (f.key === 'dateTransport') v = toDate(v) || v;
+    out[f.key] = v === null ? '' : v;
+  });
+  return out;
+}

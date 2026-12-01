@@ -1070,6 +1070,22 @@ select.adm-occ-ko { background: #ffebee !important; border-color: #ef5350 !impor
 .adm-status .btn { padding: 4px 10px; font-size: 12px; margin-left: 6px; }
 .adm-prix { padding: 10px 12px; border-radius: 10px; background: #f1f5f9; font-size: 13px; color: var(--ink-soft); }
 
+.adm-diff { margin-top: 6px; padding: 6px 10px; border-radius: 8px; background: #fff4e5; color: #8a4b00; font-size: 12px; line-height: 1.5; }
+.adm-diff strong { color: #5c3200; }
+.adm-diff-btn { margin-left: 8px; padding: 2px 10px; border-radius: 6px; border: 1px solid #e0a75e; background: #fff; color: #8a4b00; font-size: 12px; font-weight: 700; cursor: pointer; }
+.adm-diff-btn.ghost { border-color: transparent; background: transparent; font-weight: 600; }
+.adm-diff-count { color: #8a4b00; }
+
+/* Statuts automatiques (v17) : visibles seulement s'ils sont atteints */
+.statut-auto-item { transition: opacity .2s; }
+.statut-auto-item.sa-off { opacity: .28; background: transparent; border-style: dashed; }
+.statut-auto-item.sa-on { opacity: 1; border-width: 2px; font-weight: 600; }
+.statut-auto-item.sa-on[data-code="PRET"] { background: #e0f2f1; border-color: #00897b; }
+.statut-auto-item.sa-on[data-code="EN_LIGNE"] { background: #e8f5e9; border-color: #2e7d32; }
+.statut-auto-item.sa-on[data-code="VENDU"] { background: #eceff1; border-color: #455a64; }
+.statut-auto-item .sa-flag { display: none; margin-left: 6px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
+.statut-auto-item.sa-on .sa-flag { display: inline; }
+
 /* Fenêtre N° CS invalide */
 .sl-modal {
   position: fixed; inset: 0; z-index: 1500; display: none;
@@ -1409,12 +1425,14 @@ select.adm-occ-ko { background: #ffebee !important; border-color: #ef5350 !impor
         <button class="sgbtn" data-val="POUR_PIECES"    onclick="setStatutGlobal(this)"><span style="color:#212121">●</span> Pour pièces</button>
         <button class="sgbtn" data-val="RECO_INVERSION" onclick="setStatutGlobal(this)"><span style="color:#9e9e9e">●</span> Reco inversion (non élec)</button>
       </div>
-      <div class="statut-auto">
+      <div class="statut-auto" id="statut-auto">
         <div class="statut-auto-lbl">Statuts automatiques</div>
-        <div class="statut-auto-item"><span style="color:#00897b">●</span> <strong>Vélo prêt pour mise en ligne</strong>
+        <div class="statut-auto-item sa-off" data-code="PRET"><span style="color:#00897b">●</span> <strong>Vélo prêt pour mise en ligne</strong><span class="sa-flag" style="color:#00695c">✓ atteint</span>
           <small>Dès que la fiche n'a plus aucun PAS OK et que les photos sont dans le Drive.</small></div>
-        <div class="statut-auto-item"><span style="color:#2e7d32">●</span> <strong>Vélo en ligne</strong>
+        <div class="statut-auto-item sa-off" data-code="EN_LIGNE"><span style="color:#2e7d32">●</span> <strong>Vélo en ligne</strong><span class="sa-flag" style="color:#1b5e20">✓ atteint</span>
           <small>Dès que le vélo apparaît sur le site Holland Bikes.</small></div>
+        <div class="statut-auto-item sa-off" data-code="VENDU"><span style="color:#455a64">●</span> <strong>Vendu</strong><span class="sa-flag" style="color:#37474f">✓ atteint</span>
+          <small>Dès que le vélo disparaît du site après avoir été en ligne.</small></div>
       </div>
       <div id="statut-skip-notice" style="display:none;margin-top:12px;padding:10px 14px;border-radius:10px;background:#e3f2fd;color:#1565c0;font-size:13px;font-weight:600;">
         ℹ Ce statut ne nécessite pas d'inspection détaillée — tous les champs seront marqués NA et tu seras dirigé directement vers le récapitulatif.
@@ -2303,7 +2321,7 @@ function goToStep(n, skipValidation) {
   // Récap
   if (n === 6) buildReview();
   if (n === 1) maybePrefillFromCS();
-  if (n === 0) maybeLoadAdmin();
+  if (n === 0) { maybeLoadAdmin(); maybeLoadStatutAuto(); }
   if (n === 2) refreshBatteryPdfCard();
   if (n === 5) renderCsReminder();
   
@@ -2788,6 +2806,8 @@ function resetForm() {
   lastPrefillCs = '';
   setPrefillBox('');
   resetAdmin();
+  saLoadedCs = '';
+  renderStatutAuto(null);
   batteryPdfState = { cs: '', info: null };
   const bpStatus = document.getElementById('battery-pdf-status');
   if (bpStatus) { bpStatus.className = 'bp-status'; bpStatus.innerHTML = ''; }
@@ -4104,20 +4124,70 @@ function admSetSrc(k, src) {
   b.title = src === 'Règle' ? 'Valeur par défaut (vélo d\'occasion sans TVA renseignée dans CS)' : 'Rempli automatiquement depuis ' + (src === 'CS' ? 'CycleSoftware' : 'le Sheets navette');
   label.appendChild(b);
 }
-function admFill(k, val, src) {
+// Propose une valeur venant de CS / navette :
+//   champ vide → rempli (repère) ; même valeur → rien ;
+//   valeur différente → message à côté du champ « Remplacer / Garder ».
+//   opts.siVide : ne fait rien si le champ est déjà rempli (ex. « A faire »).
+function admTarget(el, val) {
+  if (el.tagName !== 'SELECT') return val;
+  const opt = Array.from(el.options).find(o => o.value && o.value.toLowerCase() === val.toLowerCase());
+  return opt ? opt.value : '';
+}
+function admFill(k, val, src, opts) {
   const el = admEl(k);
   val = (val === undefined || val === null) ? '' : String(val).trim();
-  // Remplit un champ vide, ou met à jour une valeur automatique jamais modifiée
-  // (repère encore présent), ex. « Filiale CS n° 2 » → « EBSC ».
   if (!el || !val) return false;
-  if (el.value && !admSources[k]) return false;
-  if (el.value === val) return false;
-  if (el.tagName === 'SELECT') {
-    const opt = Array.from(el.options).find(o => o.value.toLowerCase() === val.toLowerCase());
-    if (!opt) return false;
-    el.value = opt.value;
-  } else el.value = val;
-  admSetSrc(k, src);
+  const target = admTarget(el, val);
+  if (!target) return false;
+  const cur = el.value.trim();
+  if (!cur) {
+    el.value = target;
+    admSetSrc(k, src);
+    admClearDiff(k);
+    return 'filled';
+  }
+  if (cur.toLowerCase() === target.toLowerCase() || (opts && opts.siVide)) { admClearDiff(k); return false; }
+  admShowDiff(k, target, src);
+  return 'diff';
+}
+function admClearDiff(k) {
+  const el = admEl(k);
+  const d = el && el.closest('.field') && el.closest('.field').querySelector('.adm-diff');
+  if (d) d.remove();
+}
+function admShowDiff(k, target, src) {
+  const el = admEl(k), field = el.closest('.field');
+  admClearDiff(k);
+  const shown = k === 'dateTransport' ? target.split('-').reverse().join('/') : target;
+  const d = document.createElement('div');
+  d.className = 'adm-diff';
+  d.innerHTML = `${src === 'Navette' ? 'Le Sheets navette' : 'CS'} indique : <strong>${esc(shown)}</strong>
+    <button type="button" class="adm-diff-btn">Remplacer</button><button type="button" class="adm-diff-btn ghost">Garder</button>`;
+  const [bRep, bKeep] = d.querySelectorAll('button');
+  bRep.onclick = () => {
+    el.value = target;
+    admSetSrc(k, src);
+    d.remove();
+    admRefresh();
+    saveAdminNow();
+  };
+  bKeep.onclick = () => d.remove();
+  const lbl = el.nextElementSibling && el.nextElementSibling.classList.contains('adm-check') ? el.nextElementSibling : el;
+  lbl.after(d);
+}
+
+// Enregistre le bloc seul dans la fiche du Sheets (si elle existe déjà)
+let admSaveBusy = null;
+async function saveAdminNow() {
+  const cs = document.getElementById('objetCS').value.trim();
+  if (!cs || savedCs !== cs) return false;   // fiche pas encore créée : partira avec le 1er enregistrement
+  if (pendingSave) { try { await pendingSave; } catch (_) {} }
+  if (admSaveBusy) { try { await admSaveBusy; } catch (_) {} }
+  const p = postForm({ action: 'saveAdmin', cs: cs, payload: JSON.stringify(collectAdmin()) });
+  admSaveBusy = p;
+  try { await p; showToast('✓ Administration Reco enregistrée dans le Sheets'); }
+  catch (e) { showToast('✗ Administration Reco non enregistrée : ' + e.message, true); }
+  finally { if (admSaveBusy === p) admSaveBusy = null; }
   return true;
 }
 function collectAdmin() {
@@ -4127,7 +4197,7 @@ function collectAdmin() {
 }
 function restoreAdmin(a) {
   admSources = {};
-  ADM_KEYS.forEach(k => { const el = admEl(k); if (el) el.value = ''; admSetSrc(k, ''); });
+  ADM_KEYS.forEach(k => { const el = admEl(k); if (el) el.value = ''; admSetSrc(k, ''); admClearDiff(k); });
   admSetPrix(a ? a.prixReprise : '', a && a.sources && a.sources.prixReprise ? 'CS' : '');
   if (a) ADM_KEYS.forEach(k => {
     const el = admEl(k); if (!el || !a[k]) return;
@@ -4185,19 +4255,21 @@ async function loadAdmin(cs, fresh) {
     if (document.getElementById('objetCS').value.trim() !== cs) return;
     admLoadedCs = cs;
     if (!r.success) throw new Error(r.error || 'réponse invalide');
-    let n = 0;
+    let n = 0, nDiff = 0;
     const msgs = [];
+    const put = (k, v, src, opts) => { const r = admFill(k, v, src, opts); if (r === 'filled') n++; else if (r === 'diff') nDiff++; };
 
     // Sheets navette : dernier transport vers EBSC
     const nav = r.navette || {};
     const t = nav.dernierVersEBSC;
     const nh = document.getElementById('adm-navette-help');
     if (t) {
-      n += admFill('origine', t.origine, 'Navette');
-      n += admFill('dateTransport', t.date, 'Navette');
-      n += admFill('destination', t.destination, 'Navette');
-      admFill('lienNavette', t.url, 'Navette');
-      n += admFill('bli', t.bliNumero || 'A faire', 'Navette');
+      put('origine', t.origine, 'Navette');
+      put('dateTransport', t.date, 'Navette');
+      put('destination', t.destination, 'Navette');
+      admEl('lienNavette').value = t.url;
+      if (t.bliNumero) put('bli', t.bliNumero, 'Navette');
+      else put('bli', 'A faire', 'Navette', { siVide: true });
       nh.innerHTML = `Navette : ${esc(t.origine)} → ${esc(t.destination)}${t.date ? ' · chargement du ' + esc(t.date.split('-').reverse().join('/')) : ''}`
         + `${t.bli && !t.bliNumero ? ' · colonne BL interne : « ' + esc(t.bli) + ' »' : ''}`
         + ` · <a href="${esc(t.url)}" target="_blank">voir la ligne (${esc(t.onglet)}, ligne ${t.row})</a>`
@@ -4206,31 +4278,35 @@ async function loadAdmin(cs, fresh) {
       const lien = admEl('lienNavette').value;
       nh.innerHTML = lien ? `<a href="${esc(lien)}" target="_blank">Voir la ligne dans le Sheets navette</a>`
         : (nav.found ? 'Vélo présent dans le Sheets navette, mais pas de transport vers EBSC.' : 'Vélo introuvable dans le Sheets navette (colonne « # Réf CS Objet »).');
-      if (!lien) n += admFill('bli', 'A faire', '');
+      put('bli', 'A faire', '', { siVide: true });
     }
     if (r.navetteError) msgs.push('Sheets navette illisible (' + esc(r.navetteError) + ')');
 
     // CycleSoftware
     const c = r.csAdmin;
     if (c) {
-      n += admFill('statutCS', c.statutCS, 'CS');
-      n += admFill('garantie', c.garantie, 'CS');
-      n += admFill('codeBarre', c.codeBarre, 'CS');
-      n += admFill('tva', c.tva, c.tvaSource === 'regle' ? 'Règle' : 'CS');
-      if (c.prixReprise !== '' && c.prixReprise !== undefined) { admSetPrix(c.prixReprise, 'CS'); n++; }
-      n += admFill('filiale', c.filiale, 'CS');
+      put('statutCS', c.statutCS, 'CS');
+      put('garantie', c.garantie, 'CS');
+      put('codeBarre', c.codeBarre, 'CS');
+      put('tva', c.tva, c.tvaSource === 'regle' ? 'Règle' : 'CS', c.tvaSource === 'regle' ? { siVide: true } : null);
+      if (c.prixReprise !== '' && c.prixReprise !== undefined) admSetPrix(c.prixReprise, 'CS');
+      put('filiale', c.filiale, 'CS');
       const fc = document.getElementById('adm-filiale-check');
       if (fc) {
         fc.className = 'adm-check' + (c.enFilialeEBSC === true ? ' ok' : c.enFilialeEBSC === false ? ' ko' : '');
         fc.textContent = c.enFilialeEBSC === true ? '✓ Le vélo est bien en filiale EBSC dans CS'
           : c.enFilialeEBSC === false ? `Attention : dans CS, le vélo est encore chez ${c.filiale} : le BLI de transfert vers EBSC n'est pas fait` : '';
       }
-      n += admFill('emplacement', c.emplacement, 'CS');
     } else msgs.push(r.csError ? 'CycleSoftware injoignable (' + esc(r.csError) + ')' : esc(r.csMessage || 'Vélo introuvable dans CycleSoftware'));
 
+    // Champs vides remplis → enregistrés tout de suite dans la fiche (si elle existe)
+    let saveMsg = '';
+    if (n) saveMsg = savedCs === cs ? ' et enregistrés dans le Sheets' : ' (enregistrés avec la fiche au premier « Enregistrer et continuer »)';
+    if (n && savedCs === cs) saveAdminNow();
     admRefresh();
-    st.innerHTML = (n ? `✓ ${n} champ${n > 1 ? 's' : ''} pré-rempli${n > 1 ? 's' : ''} (repères <span class="adm-src nav" style="margin:0">Navette</span> <span class="adm-src" style="margin:0">CS</span>). Tout reste modifiable.`
-                      : 'Rien de nouveau à pré-remplir.')
+    st.innerHTML = (n ? `✓ ${n} champ${n > 1 ? 's' : ''} rempli${n > 1 ? 's' : ''}${saveMsg} (repères <span class="adm-src nav" style="margin:0">Navette</span> <span class="adm-src" style="margin:0">CS</span>).`
+                      : 'Aucun champ vide à remplir.')
+      + (nDiff ? ` <strong class="adm-diff-count">${nDiff} info${nDiff > 1 ? 's' : ''} différente${nDiff > 1 ? 's' : ''} dans CS ou la navette : à vérifier ci-dessous.</strong>` : '')
       + (msgs.length ? ' · ' + msgs.join(' · ') : '')
       + ` <button class="btn btn-secondary" type="button" onclick="loadAdmin('${esc(cs)}', true)">↻ Relire</button>`;
   } catch (err) {
@@ -4245,7 +4321,7 @@ async function loadAdmin(cs, fresh) {
 document.addEventListener('DOMContentLoaded', () => {
   ADM_KEYS.forEach(k => {
     const el = admEl(k); if (!el) return;
-    const clear = () => { if (admSources[k]) admSetSrc(k, ''); admRefresh(); };
+    const clear = () => { if (admSources[k]) admSetSrc(k, ''); admClearDiff(k); admRefresh(); };
     el.addEventListener('input', clear);
     el.addEventListener('change', clear);
   });
@@ -4253,6 +4329,35 @@ document.addEventListener('DOMContentLoaded', () => {
   if (card) card.addEventListener('toggle', () => { if (card.open) maybeLoadAdmin(); });
   admRefresh();
 });
+
+// ── Statuts automatiques (v17) : mis en avant seulement s'ils sont atteints ──
+let saLoadedCs = '';
+function renderStatutAuto(st) {
+  const code = st ? st.statutCode : '';
+  const on = {
+    PRET: code === 'PRET',
+    EN_LIGNE: !!(st && (st.enLigne || code === 'EN_LIGNE')),
+    VENDU: !!(st && (st.vendu || code === 'VENDU'))
+  };
+  if (on.VENDU) on.EN_LIGNE = false;
+  if (on.EN_LIGNE || on.VENDU) on.PRET = false;
+  document.querySelectorAll('#statut-auto .statut-auto-item').forEach(el => {
+    const yes = !!on[el.dataset.code];
+    el.classList.toggle('sa-on', yes);
+    el.classList.toggle('sa-off', !yes);
+  });
+}
+async function maybeLoadStatutAuto(force) {
+  const cs = document.getElementById('objetCS').value.trim();
+  if (!cs) { renderStatutAuto(null); return; }
+  if (!force && cs === saLoadedCs) return;
+  saLoadedCs = cs;
+  if (typeof parcoursStatus !== 'undefined' && parcoursStatus && String(parcoursStatus.cs) === cs && !force) {
+    renderStatutAuto(parcoursStatus); return;
+  }
+  try { renderStatutAuto(await fetchStatus(cs)); }
+  catch (_) { renderStatutAuto(null); }
+}
 
 // ── Rapport batterie PDF ─────────────────────────────────────
 //  Envoyé à Apps Script (POST action=uploadPdf), rangé dans le dossier

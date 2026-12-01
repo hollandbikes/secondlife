@@ -185,6 +185,22 @@ function doPost(e) {
     }
   }
 
+  // Administration Reco seule (v17) : écrit le bloc A111:C125 d'une fiche existante
+  if (p.action === 'saveAdmin') {
+    var lockA = LockService.getScriptLock();
+    try {
+      lockA.waitLock(60000);
+      var res = saveAdminOnly(p.cs, JSON.parse(p.payload || '{}'));
+      if (res.saved) { SpreadsheetApp.flush(); clearDataCache(); updateSummary(); }
+      return jsonResponse(Object.assign({ success: true }, res));
+    } catch (err) {
+      Logger.log('saveAdmin error: ' + err.message);
+      return jsonResponse({ success: false, error: err.message });
+    } finally {
+      try { lockA.releaseLock(); } catch (ignore) {}
+    }
+  }
+
   var lock = LockService.getScriptLock();
   try {
     var raw = '';
@@ -227,7 +243,7 @@ function doGet(e) {
     const fresh  = params.fresh === '1' || params.fresh === 'true';
 
     if (action === 'ping') {
-      return jsonResponse({ status: 'ok', version: 16 });
+      return jsonResponse({ status: 'ok', version: 17 });
     }
 
     if (action === 'get') {
@@ -1018,9 +1034,14 @@ var SUMMARY_HEADERS = [
   'Marque', 'Modèle', 'Type de vélo', 'N° Cadre', 'Année', 'Km',
   'Moteur', 'Batterie (Wh)', 'État batterie', 'Cycles',
   '✓ OK', '✗ PAS OK', '— NA', 'Non renseignés',
-  'Dernière modif.', 'Notes'
+  'Dernière modif.', 'Notes',
+  // Administration Reco (v17) — colonnes 26 à 37
+  "Site d'origine", 'Date transport', 'Statut CS', 'Garantie', 'Code-barres CS', 'TVA',
+  "Facture d'origine", 'Prix de reprise HT', 'BLI transfert EBSC', 'Filiale CS', 'Emplacement CS', 'Facturation BLI'
 ];
-var SUMMARY_WIDTHS = [80, 95, 85, 105, 125, 140, 90, 100, 100, 110, 160, 95, 150, 60, 65, 170, 90, 90, 65, 50, 70, 50, 95, 125, 260];
+var SUMMARY_WIDTHS = [80, 95, 85, 105, 125, 140, 90, 100, 100, 110, 160, 95, 150, 60, 65, 170, 90, 90, 65, 50, 70, 50, 95, 125, 260,
+                      120, 95, 90, 100, 95, 90, 120, 100, 110, 150, 120, 110];
+var SUMMARY_COL_ADMIN = 26;
 var SUMMARY_COL_ETAPE = 6;
 
 // Met à jour la seule cellule « Étape parcours » d'un vélo
@@ -1105,7 +1126,7 @@ function updateSummary(fresh) {
       f.moteur, f.batterieWh, f.batterieEtat, f.cycles,
       f.ok, f.pasOk, f.na, f.nonRens,
       f.derniereModif || '', f.notes
-    ];
+    ].concat(SUMMARY_ADMIN_KEYS.map(function(k) { return f.admin[k] === undefined ? '' : f.admin[k]; }));
   });
   var data = summary.getRange(2, 1, n, nCols);
   data.setValues(values);
@@ -1134,6 +1155,9 @@ function updateSummary(fresh) {
   summary.getRange(2, 20, n, 4).setNumberFormat('0').setHorizontalAlignment('center');
   summary.getRange(2, 24, n, 1).setNumberFormat('dd/mm/yyyy hh:mm').setHorizontalAlignment('center');
   summary.getRange(2, 25, n, 1).setWrap(true);
+  summary.getRange(2, SUMMARY_COL_ADMIN + 1, n, 1).setNumberFormat('dd/mm/yyyy').setHorizontalAlignment('center');
+  summary.getRange(2, SUMMARY_COL_ADMIN + 7, n, 1).setNumberFormat('#,##0.00 €');
+  summary.getRange(1, SUMMARY_COL_ADMIN, 1, SUMMARY_ADMIN_KEYS.length).setBackground('#4a5d7e');
 
   var rangePasOk   = summary.getRange(2, 21, n, 1);
   var rangeNonRens = summary.getRange(2, 23, n, 1);
@@ -1203,7 +1227,8 @@ function extractSummaryRow(sheet, sheetName) {
       cycles:        g('C27'),
       ok: ok, pasOk: pasOk, na: na, nonRens: nonRens,
       derniereModif: toDate(raw('B102')),
-      notes:         g('B100')
+      notes:         g('B100'),
+      admin:         readAdminForSummary_(sheet)
     };
   } catch (e) {
     Logger.log('extractSummaryRow error for ' + sheetName + ': ' + e.message);
