@@ -57,6 +57,8 @@
 //   • Statut affiché = statut calculé ; la fiche garde le statut choisi (B101)
 //   • Points 49 et 51 : NON ne compte plus comme PAS OK (comme le point 25)
 //  v13 (25/11/2026) : status renvoie recoTerminee (étape « Reconditionnement » du parcours)
+//  v19 (03/12/2026) : nouvelle clé CS Connect sans accès aux objets stock →
+//        csconnect.js lit la fiche article v4 à la place (même résultat).
 //  v18 (01/12/2026) : « Facture d'origine HB » + n° de facture (ligne 126,
 //     colonne 38 du Summary) ; bandeau du vélo sur toutes les étapes (webapp)
 //  v15 (27/11/2026) : bloc « Administration Reco » (admin.js) en A111:C125
@@ -245,7 +247,7 @@ function doGet(e) {
     const fresh  = params.fresh === '1' || params.fresh === 'true';
 
     if (action === 'ping') {
-      return jsonResponse({ status: 'ok', version: 18 });
+      return jsonResponse({ status: 'ok', version: 19 });
     }
 
     if (action === 'get') {

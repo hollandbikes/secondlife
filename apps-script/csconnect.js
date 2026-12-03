@@ -82,7 +82,7 @@ function getCSPrefill(cs, fresh) {
   cs = String(cs || '').trim();
   if (!cs) throw new Error('cs manquant');
   if (!csObjectId_(cs)) return { found: false, cs: cs, message: 'Le N° Objet CS doit faire 5 chiffres (pas l\'EAN)' };
-  var cacheKey = 'csprefill3_' + cs;   // v15 : réponse avec « admin » (+ prix de reprise)
+  var cacheKey = 'csprefill4_' + cs;   // v19 : nouvelle clé CS (fiche article)
   if (!fresh) { var hit = cacheGet(cacheKey); if (hit) return hit; }
 
   var raw = csLookup_(cs);
@@ -92,28 +92,39 @@ function getCSPrefill(cs, fresh) {
 }
 
 // 1) objet stock (N° Objet CS)  2) fiche article par le code-barres de cet objet
+//
+// v19 (03/12/2026) : la nouvelle clé CS Connect (changée par David le 02/12)
+// n'a plus accès à /api/v1/stock-objects (401). La fiche article
+// /api/v4/articledata/ecommerce.json?barcode=<N° Objet CS> répond toujours et
+// contient l'exemplaire (objects[] : filiale, km, occasion, cadre, prix) et les
+// specs (properties). Si l'objet stock est refusé, on reconstruit le même
+// format à partir de la fiche article : le reste du code ne change pas.
 function csLookup_(cs) {
   var objectId = csObjectId_(cs);
-  var stockObj = null, article = null, barcode = '';
+  var stockObj = null, article = null, barcode = '', stockRefuse = false;
 
-  var r = csFetch_('/api/v1/stock-objects/' + encodeURIComponent(objectId) + '.json');
-  if (r.status === 200 && r.json) {
-    stockObj = (r.json.data && !Array.isArray(r.json.data)) ? r.json.data : r.json;
-    var so = stockObj.object || stockObj;
-    barcode = String(so.ean || so.barcode || '').trim();
+  try {
+    var r = csFetch_('/api/v1/stock-objects/' + encodeURIComponent(objectId) + '.json');
+    if (r.status === 200 && r.json) {
+      stockObj = (r.json.data && !Array.isArray(r.json.data)) ? r.json.data : r.json;
+      var so = stockObj.object || stockObj;
+      barcode = String(so.ean || so.barcode || '').trim();
+    }
+  } catch (e) {
+    if (!/refuse l'accès/.test(e.message)) throw e;
+    stockRefuse = true;   // droits de la clé : on passe par la fiche article
   }
 
-  // Fiche article (specs fabricant) : seulement si l'objet porte un vrai EAN.
-  // Chez HB, « barcode » de l'objet = le N° Objet CS lui-même → pas d'appel inutile.
-  if (/^\d{8,14}$/.test(barcode)) {
-    var a = csFetch_('/api/v4/articledata/ecommerce.json', { barcode: barcode });
+  // Fiche article : par le vrai EAN de l'objet s'il en a un, sinon par le N° Objet CS
+  // (chez HB, le code-barres de l'objet = le N° Objet CS).
+  var bc = /^\d{8,14}$/.test(barcode) ? barcode : objectId;
+  if (!stockObj || bc !== objectId) {
+    var a = csFetch_('/api/v4/articledata/ecommerce.json', { barcode: bc });
     if (a.status === 200 && a.json) {
       var list = Array.isArray(a.json) ? a.json : (a.json.data || []);
       if (list.length) article = list[0];
     }
   }
-
-  if (!stockObj && !article) return { found: false, message: 'Aucun objet CS n° ' + objectId + ' trouvé dans CycleSoftware' };
 
   // L'exemplaire précis dans article.objects[] (cadre, km, prix…)
   var obj = null;
@@ -122,7 +133,55 @@ function csLookup_(cs) {
       return String(o.object_id) === objectId || String(o.object_code || '').indexOf('-' + objectId) > 0;
     })[0] || (article.objects.length === 1 ? article.objects[0] : null);
   }
-  return { found: true, objectId: objectId, barcode: barcode, stockObj: stockObj, article: article, obj: obj };
+  if (!stockObj && article && obj) { stockObj = csStockFromArticle_(objectId, article, obj); barcode = barcode || String(article.barcode || objectId); }
+
+  if (!stockObj && !article) return { found: false, message: 'Aucun objet CS n° ' + objectId + ' trouvé dans CycleSoftware'
+    + (stockRefuse ? ' (fiche article introuvable ; la clé API actuelle ne donne plus accès aux objets stock)' : '') };
+
+  return { found: true, objectId: objectId, barcode: barcode, stockObj: stockObj, article: article, obj: obj,
+           viaArticle: stockRefuse };
+}
+
+// Objet stock « reconstruit » depuis la fiche article v4 (même forme que /api/v1/stock-objects)
+function csStockFromArticle_(objectId, art, obj) {
+  var P = art.properties || {};
+  function v(name) { var r = csProp_(P, [name], objectId); return r ? r.v : ''; }
+  function code(name) {   // code international de la valeur (ex. HUB, SH)
+    var p = P[name]; if (!p || !Array.isArray(p.values) || !p.values.length) return '';
+    var x = p.values.filter(function(y) { return (y.object_ids || []).map(String).indexOf(String(objectId)) >= 0; })[0] || p.values[0];
+    return String(x.code_international || x.code || '');
+  }
+  // « gears » peut avoir plusieurs valeurs (0 et 1 sur 61402) : on garde la plus grande
+  var gears = ((P.gears && P.gears.values) || []).map(function(x) { return Number(x.value); })
+    .filter(function(n) { return !isNaN(n); });
+  var gearCount = gears.length ? String(Math.max.apply(null, gears)) : '';
+  return {
+    store_id: obj.store_id,
+    barcode: String(art.barcode || objectId),
+    object: {
+      barcode: String(art.barcode || objectId),
+      object_reference: obj.object_code || '',
+      brand_name: v('brand'), model_name: v('model'), model_year: v('model_year'),
+      color: v('color_description'),
+      frame_height: v('framesize'),
+      wheel_size: v('wheelsize'),
+      gear_count: gearCount === '0' ? '' : gearCount,
+      type_gear_system: code('gearsystem_rear_type'),
+      brand_gear_system: v('gearsystem_rear_brand'), model_gear_system: v('gearsystem_rear_model'),
+      type_brake_system_front: code('brake_system_front_type'),
+      brand_brake_system_front: v('brake_system_front_brand'), model_brake_system_front: v('brake_system_front_model'),
+      type_brake_system_rear: code('primary_brake_system_rear_type') || code('brake_system_rear_type'),
+      brand_brake_system_rear: v('primary_brake_system_rear_brand') || v('brake_system_rear_brand'),
+      model_brake_system_rear: v('primary_brake_system_rear_model') || v('brake_system_rear_model'),
+      warranty_type: v('warranty_type'), warranty_duration_months: v('warranty_duration_months'),
+      custom_variable_1: v('custom_property_1'),
+      purchase_price_cents: obj.purchase_price_cents,
+      sales_price_cents: obj.pos_sales_price_cents,
+      ecommerce_price_cents: obj.ecommerce_price_cents
+    },
+    status: { km_age: obj.km_age, is_used: obj.is_used, is_demo: obj.is_demo, available: obj.available },
+    identification: obj.identification || {}
+  };
 }
 
 // ============================================================
@@ -204,7 +263,7 @@ function csMapToFiche_(cs, raw) {
   var nomCS   = first(o.model_name, so.model_name);
   var marque  = csNice_(first(o.brand_name, csVal_(p(['brand'])), so.brand_name));
   // Le nom CS se termine par « / RECONDITIONNE » une fois le vélo traité : on ne le reprend pas dans le modèle
-  var modele  = first(nomCS, csVal_(p(['model']))).replace(/\s*\/\s*RECONDITIONN[EÉ]\s*$/i, '').trim();
+  var modele  = first(nomCS, csVal_(p(['model']))).replace(/\s*\/\s*(RECONDITIONN[EÉ]|A RECO|À RECO)\s*$/i, '').trim();
   var annee   = first(o.model_year, csVal_(p(['model_year'])));
   var km      = first(st.km_age, obj.km_age, so.km_age);
 
@@ -215,7 +274,10 @@ function csMapToFiche_(cs, raw) {
   var whTxt    = (String(nomCS + ' ' + (o.description_short || '')).match(/(\d{3,4})\s?wh\b/i) || [])[1] || '';
   if (!batt && whTxt) batt = { v: whTxt };
   var ebType   = csCode_(p(['electric_bicycle_type']));
-  var isElec   = !!(systeme || batt || /PEDELEC|ELECTRIC|EBIKE|E-BIKE/.test(ebType) || ident.battery_number || ident.engine_number);
+  // v19 : sous-groupe article CS, ex. « Vélo pliant (électrique) » / « E-Bike folding »
+  var sousGroupe = String(csVal_(p(['article_sub_group'])) || '').toUpperCase();
+  var isElec   = !!(systeme || batt || /PEDELEC|ELECTRIC|EBIKE|E-BIKE/.test(ebType) || /[EÉ]LECTRI|E-BIKE|EBIKE|PEDELEC/.test(sousGroupe)
+                    || ident.battery_number || ident.engine_number);
 
   var moteurMarque = '', moteurModele = '';
   if (systeme) {
