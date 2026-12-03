@@ -80,7 +80,7 @@ function getAdminInfo(cs, fresh) {
     var pre = getCSPrefill(cs, fresh);
     out.csAdmin = pre.found ? (pre.admin || null) : null;
     if (!pre.found) out.csMessage = pre.message || 'Vélo introuvable dans CycleSoftware';
-  } catch (e) { out.csError = e.message; }
+  } catch (e) { out.csError = csScrub_(e.message); }
   return out;
 }
 

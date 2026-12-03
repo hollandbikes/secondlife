@@ -50,21 +50,44 @@ function csConfig_() {
 }
 
 // GET JSON sur l'API CS — renvoie { status, json, text }
+// v19.1 (03/12/2026) : la clé n'est PLUS mise dans l'adresse (?api_key=…).
+// UrlFetchApp recopie l'adresse dans ses messages d'erreur, et ces messages
+// étaient renvoyés à la webapp publique → la clé s'affichait à l'écran.
+// Connexion : identifiant + mot de passe (Basic) ; la clé seule part en en-tête.
 function csFetch_(path, params) {
   var cfg = csConfig_();
   var q = Object.assign({}, params || {});
-  if (cfg.key && !q.api_key) q.api_key = cfg.key;
+  delete q.api_key;
   var qs = Object.keys(q).map(function(k) { return encodeURIComponent(k) + '=' + encodeURIComponent(q[k]); }).join('&');
   var url = cfg.base + path + (qs ? '?' + qs : '');
   var headers = { Accept: 'application/json' };
   if (cfg.user && cfg.pass) headers.Authorization = 'Basic ' + Utilities.base64Encode(cfg.user + ':' + cfg.pass);
   if (cfg.key) headers['api-key'] = cfg.key;
-  var res = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
+  var res;
+  try {
+    res = UrlFetchApp.fetch(url, { method: 'get', headers: headers, muteHttpExceptions: true });
+  } catch (e) {
+    Logger.log('csFetch_ ' + path + ' : ' + csScrub_(e.message));
+    throw new Error('CycleSoftware ne répond pas (' + path.split('?')[0] + ')');
+  }
   var status = res.getResponseCode(), text = res.getContentText();
   var json = null;
   try { json = JSON.parse(text); } catch (e) {}
   if (status === 401 || status === 403) throw new Error('CS Connect refuse l\'accès (' + status + ') — vérifier identifiants / scopes');
   return { status: status, json: json, text: text };
+}
+
+// Retire toute trace d'identifiant d'un texte (messages d'erreur renvoyés à la webapp)
+function csScrub_(txt) {
+  txt = String(txt || '').replace(/([?&](api_key|key|token|password|pass)=)[^&\s)]+/gi, '$1***');
+  try {
+    var p = PropertiesService.getScriptProperties();
+    ['CS_API_KEY', 'CS_API_USER', 'CS_API_PASS'].forEach(function(k) {
+      var v = p.getProperty(k);
+      if (v && v.length >= 6) txt = txt.split(v).join('***');
+    });
+  } catch (e) {}
+  return txt;
 }
 
 // N° saisi → id d'objet stock : 5 chiffres uniquement (« F.1-51846 » accepté)
@@ -111,8 +134,9 @@ function csLookup_(cs) {
       barcode = String(so.ean || so.barcode || '').trim();
     }
   } catch (e) {
-    if (!/refuse l'accès/.test(e.message)) throw e;
-    stockRefuse = true;   // droits de la clé : on passe par la fiche article
+    // Refus (droits de la clé) ou CycleSoftware injoignable : on passe par la fiche article
+    Logger.log('stock-objects ' + objectId + ' : ' + e.message);
+    stockRefuse = true;
   }
 
   // Fiche article : par le vrai EAN de l'objet s'il en a un, sinon par le N° Objet CS

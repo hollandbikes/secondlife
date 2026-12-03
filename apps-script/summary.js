@@ -57,6 +57,8 @@
 //   • Statut affiché = statut calculé ; la fiche garde le statut choisi (B101)
 //   • Points 49 et 51 : NON ne compte plus comme PAS OK (comme le point 25)
 //  v13 (25/11/2026) : status renvoie recoTerminee (étape « Reconditionnement » du parcours)
+//  v20 (03/12/2026) : clé CS plus jamais dans l'adresse ni dans les messages d'erreur
+//        renvoyés à la webapp (csScrub_) ; repli fiche article sur toute erreur.
 //  v19 (03/12/2026) : nouvelle clé CS Connect sans accès aux objets stock →
 //        csconnect.js lit la fiche article v4 à la place (même résultat).
 //  v18 (01/12/2026) : « Facture d'origine HB » + n° de facture (ligne 126,
@@ -185,7 +187,7 @@ function doPost(e) {
       return jsonResponse(Object.assign({ success: true }, uploadBatteryPdf(p.cs, p.data, p.name)));
     } catch (err) {
       Logger.log('uploadPdf error: ' + err.message);
-      return jsonResponse({ success: false, error: err.message });
+      return jsonResponse({ success: false, error: csScrub_(err.message) });
     }
   }
 
@@ -199,7 +201,7 @@ function doPost(e) {
       return jsonResponse(Object.assign({ success: true }, res));
     } catch (err) {
       Logger.log('saveAdmin error: ' + err.message);
-      return jsonResponse({ success: false, error: err.message });
+      return jsonResponse({ success: false, error: csScrub_(err.message) });
     } finally {
       try { lockA.releaseLock(); } catch (ignore) {}
     }
@@ -229,7 +231,7 @@ function doPost(e) {
 
   } catch (err) {
     Logger.log('doPost error: ' + err.message + '\n' + err.stack);
-    return jsonResponse({ success: false, error: err.message });
+    return jsonResponse({ success: false, error: csScrub_(err.message) });
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }
@@ -247,7 +249,7 @@ function doGet(e) {
     const fresh  = params.fresh === '1' || params.fresh === 'true';
 
     if (action === 'ping') {
-      return jsonResponse({ status: 'ok', version: 19 });
+      return jsonResponse({ status: 'ok', version: 20 });
     }
 
     if (action === 'get') {
@@ -324,7 +326,7 @@ function doGet(e) {
 
   } catch (err) {
     Logger.log('doGet error: ' + err.message);
-    return jsonResponse({ success: false, error: err.message });
+    return jsonResponse({ success: false, error: csScrub_(err.message) });
   }
 }
 
